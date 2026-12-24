@@ -1,203 +1,631 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Evacuation guidance monitor</title>
-<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;600&family=Barlow+Condensed:wght@700&display=swap" rel="stylesheet">
-<style>
-:root{color-scheme:light;--bg:#e9eef0;--p:#fff;--ink:#14232b;--mut:#566a74;--line:#b8c6cc;--NORMAL:#168254;--WARNING:#d98e04;--EMERGENCY:#cc2b23;--FAULT:#73808a}
-@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#0f1a20;--p:#17262e;--ink:#e6eef1;--mut:#99adb7;--line:#34495360}}
-*{box-sizing:border-box}body{margin:0;padding:10px;background:var(--bg);color:var(--ink);font:14px Barlow,system-ui,sans-serif;font-variant-numeric:tabular-nums}
-h1,h2,#banner{font-family:'Barlow Condensed',Impact,sans-serif;margin:0}h2{font-size:18px;margin:8px 0 4px}
-button,select,input{font:inherit;color:inherit;background:var(--p);border:1px solid var(--line);border-radius:4px;padding:6px 8px;cursor:pointer}
-.row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
-.pill{border:1px solid var(--line);border-radius:20px;padding:3px 10px;background:var(--p)}
-.on{background:var(--c,var(--NORMAL));border-color:transparent;color:#fff}
-#banner{font-size:clamp(22px,3.4vw,40px);text-align:center;padding:10px;margin:8px 0;color:#fff;border-radius:4px}
-main{display:grid;grid-template-columns:10fr 60fr 30fr;gap:10px;align-items:start}
-nav,section,aside{background:var(--p);padding:10px;border-radius:6px;min-width:0}nav button{width:100%;margin-bottom:6px;padding:6px 2px}
-@media(max-width:800px){main{grid-template-columns:1fr}}
-svg{width:100%;height:auto}svg text{fill:var(--ink);font:600 15px Barlow,sans-serif}
-.room{stroke:var(--ink);stroke-width:2;fill-opacity:.25}.FAULTr{stroke-dasharray:8 5}
-.flow{fill:none;stroke:var(--NORMAL);stroke-width:8;stroke-dasharray:14 10;animation:f .8s linear infinite}
-@keyframes f{to{stroke-dashoffset:-24}}@media(prefers-reduced-motion:reduce){.flow{animation:none}}
-.card{border-left:6px solid var(--c);padding:4px 8px;margin:6px 0;background:var(--bg)}
-.card dl{display:grid;grid-template-columns:1fr auto;margin:4px 0}.card dd{margin:0;font-weight:600}
-.scroll{overflow:auto;max-height:420px}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:5px;border-bottom:1px solid var(--line)}
-pre{white-space:pre-wrap;word-break:break-all;max-height:360px;overflow:auto}
-</style></head><body>
-<header class="row"><h1>Evacuation guidance monitor</h1><span id="state" class="pill"></span><span id="link" class="pill"></span><span id="latch" class="pill"></span><span id="clock" class="pill"></span></header>
-<div id="banner" role="alert"></div>
-<main>
-<nav><select aria-label="Floor" style="width:100%;margin-bottom:6px"><option>Floor 1</option></select>
-<button data-v="map">Map</button><button data-v="logs">Logs</button><button data-v="diag">Diagnostics</button><button id="mute">Sound off</button><button id="connect">Connect USB</button></nav>
-<section>
-<div id="map">
-<svg viewBox="0 0 600 370" role="img" aria-label="Floor plan with zone states and exit route">
-<rect id="rA" class="room" x="60" y="20" width="220" height="180"/><rect id="rB" class="room" x="320" y="20" width="220" height="180"/>
-<rect class="room" x="60" y="200" width="480" height="80" fill="none"/><rect class="room" x="220" y="280" width="160" height="70" fill="none"/>
-<rect x="5" y="210" width="55" height="60" fill="var(--NORMAL)" opacity=".35"/><rect x="540" y="210" width="55" height="60" fill="var(--NORMAL)" opacity=".35"/>
-<text x="10" y="295">EXIT 1</text><text x="540" y="295">EXIT 2</text><text x="260" y="320">UTILITY</text><text x="265" y="225">CORRIDOR</text>
-<text x="75" y="45">ZONE A</text><text x="335" y="45">ZONE B</text><g id="marks"></g><path id="route" class="flow"/>
-</svg>
-<div class="row" id="outs"></div>
-</div>
-<div id="logs" hidden><div class="row"><h2>Event log</h2><button id="csv">Download CSV</button><button id="clear">Clear log</button></div>
-<div class="scroll"><table><thead><tr><th>Timestamp<th>Zone<th>State<th>Trigger reason<th>Active exit</tr></thead><tbody id="rows"></tbody></table></div></div>
-<div id="diag" hidden><h2>Serial lines</h2><div>Rejected lines: <b id="bad">0</b></div><pre id="raw">No serial data yet.</pre>
-<div class="row"><button data-cmd="TEST_EXIT1">Test exit 1</button><button data-cmd="TEST_EXIT2">Test exit 2</button></div></div>
-<div id="sim"><h2>Simulation</h2><div class="row">
-<button data-s="NORMAL">Normal (clear hazard)</button><button data-s="WARNING">Warning A</button><button data-s="A">Fire in A</button><button data-s="B">Fire in B</button><button data-s="BOTH">Both zones</button><button data-s="FAULT">Fault A</button></div></div>
-<h2>Controls</h2><div class="row"><button id="reset">Reset emergency</button><button id="ack">Acknowledge and silence</button></div><div id="msg" role="status"></div>
-</section>
-<aside><h2>Building</h2><svg viewBox="0 0 200 130" role="img" aria-label="Building, floor 1 active">
-<g fill="none" stroke="var(--line)" stroke-width="2"><path d="M40 10h120v35H40zM40 45h120v35H40z"/></g><rect id="floor" x="40" y="80" width="120" height="40" stroke="var(--ink)"/>
-<text x="75" y="33">Floor 3</text><text x="75" y="68">Floor 2</text><text x="75" y="105">Floor 1</text></svg><div id="cards"></div><h2>What to do</h2><div id="todo"></div></aside>
-</main>
-<script>
-const $=id=>document.getElementById(id), all=s=>document.querySelectorAll(s);
-const RANK={NORMAL:0,FAULT:1,WARNING:2,EMERGENCY:3};
-const base=()=>({smoke:210,temp:27.5,flame:0,vib:0,mcp:0,state:'NORMAL',fault:0,hist:[]});
-let zones={A:base(),B:base()}, mode='sim', port, writer, last=0, exit='', relay=0, muted=true, acked=false, bad=0, audio;
-let events=[], samples=[], hazard={A:false,B:false};
-try{events=JSON.parse(localStorage.getItem('evac-log'))||[]}catch(e){}
-const save=()=>{try{localStorage.setItem('evac-log',JSON.stringify(events.slice(0,500)))}catch(e){}};
-const say=t=>$('msg').textContent=t;
-const system=()=>[zones.A.state,zones.B.state].sort((a,b)=>RANK[b]-RANK[a])[0];
-function route(){
-  const a=zones.A.state=='EMERGENCY', b=zones.B.state=='EMERGENCY';
-  if(mode!='sim') return exit;
-  return a&&b?'FALLBACK':a?'EXIT2':b?'EXIT1':'';
-}
-function reason(z){
-  if(z.fault||z.state=='FAULT') return 'Sensor fault';
-  const r=[z.mcp&&'Manual call point',z.flame&&'Flame',z.smoke>600&&'Smoke high',z.temp>50&&'Temperature high',z.vib&&'Vibration'].filter(Boolean);
-  return r.join(' + ')||(z.state=='NORMAL'?'Readings clear':'Reported by controller');
-}
-function update(id,next){
-  const z=zones[id], changed=z.state!=next.state;
-  Object.assign(z,next);
-  const t=Date.now();
-  if(!z.fault){z.hist.push([t,z.temp,z.smoke]); if(z.hist.length>15) z.hist.shift();} else z.hist=[];
-  samples.push([new Date(t).toISOString(),mode,id,z.smoke,z.temp,z.flame,z.vib,z.mcp,z.state,z.fault]);
-  if(samples.length>20000) samples.shift();
-  if(changed){
-    events.unshift([new Date(t).toISOString(),id,z.state,reason(z),route()||'None']); save();
-    if(z.state=='EMERGENCY'){acked=false; beep();}
-    log();
-  }
-  render();
-}
-function beep(){
-  if(muted||acked) return;
-  audio=audio||new AudioContext();
-  const o=audio.createOscillator(); o.frequency.value=880; o.connect(audio.destination); o.start(); o.stop(audio.currentTime+.35);
-}
-function risk(z){
-  if(z.hist.length<5) return 'collecting data';
-  const a=z.hist[0], b=z.hist[z.hist.length-1], min=(b[0]-a[0])/60000;
-  if(min<=0) return 'collecting data';
-  const dt=(b[1]-a[1])/min, ds=(b[2]-a[2])/min;
-  return (dt>8||ds>300?'Pre-warning: ':'Stable: ')+dt.toFixed(1)+' °C/min, '+ds.toFixed(0)+' smoke/min';
-}
-function render(){
-  const s=system(), a=zones.A.state=='EMERGENCY', b=zones.B.state=='EMERGENCY', ex=route();
-  const stale=mode!='sim'&&Date.now()-last>3000;
-  const faults=['A','B'].filter(k=>zones[k].state=='FAULT'||zones[k].fault), warns=['A','B'].filter(k=>zones[k].state=='WARNING');
-  const em=['A','B'].filter(k=>zones[k].state=='EMERGENCY');
-  let text=a&&b?'BOTH ZONES AFFECTED — USE FALLBACK EXIT':em.length?`${zones[em[0]].flame?'FIRE':'EMERGENCY'} IN ZONE ${em[0]}${ex?' — USE '+ex.replace('EXIT','EXIT '):''}`:warns.length?'CHECK ZONE '+warns.join(' AND '):faults.length?'SENSOR FAULT IN ZONE '+faults.join(' AND '):'ALL CLEAR';
-  if(mode!='sim'&&!last) text='WAITING FOR CONTROLLER DATA';
-  else if(stale) text='LAST KNOWN: '+text;
-  $('banner').textContent=text;
-  $('banner').style.background=`var(--${stale&&s=='NORMAL'?'FAULT':s})`;
-  const set=(id,t,c)=>{const e=$(id);e.textContent=t;e.className='pill'+(c?' on':'');e.style.setProperty('--c',`var(--${c})`)};
-  set('state',s,s);
-  set('link',mode=='sim'?'Simulation':stale?'DISCONNECTED (last known state)':'Connected',mode=='sim'?'':stale?'FAULT':'NORMAL');
-  set('latch',em.length?'Latched':'Not latched',em.length?'EMERGENCY':'');
-  $('cards').innerHTML=['A','B'].map(k=>{const z=zones[k], f=z.fault||z.state=='FAULT', v=x=>f?'FAULT':x;
-    return `<div class="card" style="--c:var(--${z.state})"><h2>Zone ${k}: ${z.state}</h2><dl><dt>Smoke/gas (ADC)<dd>${v(z.smoke)}<dt>Temperature<dd>${v(z.temp.toFixed(1)+' °C')}<dt>Flame<dd>${v(z.flame?'Detected':'Clear')}<dt>Vibration<dd>${v(z.vib?'Shock':'Normal')}<dt>Call point<dd>${v(z.mcp?'Pressed':'Idle')}</dl><small>${risk(z)}</small></div>`}).join('');
-  ['A','B'].forEach(k=>{const r=$('r'+k), st=zones[k].state;r.style.fill=`var(--${st})`;r.setAttribute('class','room'+(st=='FAULT'?' FAULTr':''))});
-  $('floor').style.fill=`var(--${s})`;
-  $('marks').innerHTML=['A','B'].map(k=>[['S','smoke'],['T','temp'],['F','flame'],['V','vib'],['M','mcp']].map(([l,n],i)=>{const x=(k=='A'?85:345)+i*42, z=zones[k];return `<circle cx="${x}" cy="110" r="14" fill="var(--p)" stroke="var(--${z.state})" stroke-width="3"/><text x="${x}" y="115" text-anchor="middle">${l}</text><title>${n}</title>`}).join('')).join('');
-  const paths={EXIT1:'M430 250H30',EXIT2:'M170 250H570'};
-  $('route').setAttribute('d',paths[ex]||'');
-  const on=em.length>0;
-  $('outs').innerHTML=[['Siren'+(on?' (expected)':''),on],['Red LED'+(on?' (expected)':''),on],['Relay '+(relay?'on':'off'),relay],['Exit: '+(ex||'none'),ex]].map(([t,o])=>`<span class="pill${o?' on':''}" style="--c:var(--${s})">${t}</span>`).join('');
-  $('todo').textContent=a&&b?'Follow the fallback evacuation route. Do not rely on the usual exits.':on?'Leave now by the lit exit. Stay out of Zone '+em[0]+'.':warns.length?'Send an authorized person to check before anyone enters.':faults.length?'Treat the zone as unmonitored. Check sensor wiring.':'No action needed.';
-}
-function log(){$('rows').innerHTML=events.map(e=>'<tr>'+e.map((c,i)=>'<td>'+(i?c:new Date(c).toLocaleString())).join('')+'</tr>').join('')||'<tr><td colspan=5>No state changes yet.'}
-function simulate(cmd){
-  const fire={smoke:820,temp:58.2,flame:1,state:'EMERGENCY',fault:0};
-  hazard={A:cmd=='A'||cmd=='BOTH',B:cmd=='B'||cmd=='BOTH'};
-  ['A','B'].forEach(k=>{
-    const z=zones[k], latched=z.state=='EMERGENCY', clean={...base(),hist:z.hist};
-    if(hazard[k]) update(k,{...clean,...fire});
-    else if(latched) update(k,{...clean,state:'EMERGENCY'});
-    else if(k=='A'&&cmd=='WARNING') update(k,{...clean,smoke:450,state:'WARNING'});
-    else if(k=='A'&&cmd=='FAULT') update(k,{...clean,state:'FAULT',fault:1});
-    else update(k,clean);
-  });
-  relay=['A','B'].some(k=>zones[k].state=='EMERGENCY')?1:0; render();
-}
-function parse(line){
-  const p=line.trim().split(','), bit=v=>v==='0'||v==='1';
-  if(p.length!=10) return false;
-  const [id,sm,tp,fl,vb,mc,st,ex,rl,ft]=p;
-  if(!zones[id]||!(st in RANK)||![fl,vb,mc,rl,ft].every(bit)) return false;
-  const fault=+ft||st=='FAULT';
-  if(!fault&&[sm,tp].some(v=>v.trim()===''||!isFinite(v))) return false;
-  last=Date.now(); exit=/^(EXIT1|EXIT2|FALLBACK)$/.test(ex)?ex:''; relay=+rl;
-  update(id,{smoke:+sm||0,temp:+tp||0,flame:+fl,vib:+vb,mcp:+mc,state:st,fault:+ft});
-  return true;
-}
-async function connect(){
-  if(!navigator.serial) return say('Web Serial is unavailable here. Open this file in desktop Chrome or Edge.');
-  try{
-    port=await navigator.serial.requestPort(); await port.open({baudRate:115200});
-  }catch(e){return say('Could not open the port: '+e.message)}
-  mode='usb'; last=0; exit=''; relay=0; zones={A:base(),B:base()}; $('sim').hidden=true; render();
-  writer=port.writable.getWriter();
-  const reader=port.readable.getReader(), dec=new TextDecoder(); let buf='';
-  try{
-    for(;;){
-      const {value,done}=await reader.read(); if(done) break;
-      buf+=dec.decode(value,{stream:true});
-      const lines=buf.split('\n'); buf=lines.pop().slice(-200);
-      for(const l of lines){
-        if(!parse(l)) $('bad').textContent=++bad;
-        $('raw').textContent=(l.trim()+'\n'+$('raw').textContent).slice(0,2000);
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Two-Zone Evacuation Monitor</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;600;700&family=Barlow+Condensed:wght@700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #10171b;
+      --panel: #171f23;
+      --panel-2: #1d282d;
+      --ink: #f4f7f8;
+      --muted: #aebdc2;
+      --line: #46555b;
+      --normal: #168254;
+      --warning: #d48a05;
+      --emergency: #d43b32;
+      --fault: #77858b;
+      --focus: #55b7dc;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-width: 320px;
+      background: var(--bg);
+      color: var(--ink);
+      font: 14px "Barlow", system-ui, sans-serif;
+      font-variant-numeric: tabular-nums;
+    }
+    button, select {
+      min-height: 38px;
+      border: 1px solid var(--line);
+      border-radius: 3px;
+      background: var(--panel-2);
+      color: var(--ink);
+      font: 700 13px "Barlow", sans-serif;
+      cursor: pointer;
+    }
+    button:hover { border-color: var(--ink); }
+    button:focus-visible, select:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+    h1, h2, .banner, .metric-value { font-family: "Barlow Condensed", "Arial Narrow", sans-serif; }
+    h1 { margin: 0; font-size: 22px; letter-spacing: .02em; }
+    h2 { margin: 0 0 10px; font-size: 17px; text-transform: uppercase; letter-spacing: .04em; }
+
+    .shell { max-width: 1500px; margin: 0 auto; padding: 12px; }
+    .topbar {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 12px;
+      align-items: center;
+      margin-bottom: 8px;
+    }
+    .title-block { display: flex; align-items: baseline; gap: 12px; }
+    .status-strip { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+    .status-tag {
+      border: 1px solid var(--line);
+      background: var(--panel);
+      padding: 6px 9px;
+      font-size: 12px;
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+    .status-tag.normal { border-color: var(--normal); color: #dff8ed; }
+    .status-tag.warning { border-color: var(--warning); color: #ffe1a1; }
+    .status-tag.emergency { border-color: var(--emergency); color: #fff; background: #4a1d1b; }
+    .status-tag.fault { border-color: var(--fault); color: #eef2f3; }
+
+    .banner {
+      min-height: 58px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      border: 2px solid var(--normal);
+      background: #123d2a;
+      padding: 8px 16px;
+      margin-bottom: 10px;
+      font-size: clamp(26px, 3vw, 42px);
+      line-height: 1;
+      text-transform: uppercase;
+    }
+    .banner[data-state="WARNING"] { background: #593e10; border-color: var(--warning); }
+    .banner[data-state="EMERGENCY"] { background: #6e211d; border-color: var(--emergency); }
+    .banner[data-state="FAULT"] { background: #3a464b; border-color: #a8b5ba; }
+    .override { display: none; border: 1px solid #fff; padding: 5px 8px; font-size: 14px; }
+    .override.active { display: inline-block; }
+
+    main { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 10px; }
+    .panel { border: 1px solid var(--line); background: var(--panel); padding: 12px; min-width: 0; }
+    .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+    .toolbar-actions { display: flex; gap: 6px; }
+    .toolbar-actions button { padding: 7px 10px; }
+
+    .floor-plan { border: 1px solid var(--line); background: #11191d; }
+    .floor-plan svg { display: block; width: 100%; height: auto; min-height: 300px; }
+    .room { stroke: #c7d1d4; stroke-width: 2; fill: #26343a; }
+    .room.normal { fill: #173729; }
+    .room.warning { fill: #574315; }
+    .room.emergency { fill: #5d211d; }
+    .room.fault { fill: #3a464b; stroke-dasharray: 10 6; }
+    .plan-label { fill: #fff; font: 700 16px "Barlow Condensed", sans-serif; }
+    .plan-small { fill: #b8c5c9; font: 600 12px "Barlow", sans-serif; }
+    .exit-label { fill: #fff; font: 700 15px "Barlow Condensed", sans-serif; }
+    .flow { fill: none; stroke: #74d0a3; stroke-width: 8; stroke-dasharray: 14 11; animation: route 0.8s linear infinite; }
+    .flow.emergency { stroke: #ff665c; }
+    @keyframes route { to { stroke-dashoffset: -25; } }
+    .occupant { fill: #e94137; stroke: #fff; stroke-width: 1.5; filter: drop-shadow(0 0 3px #e94137); }
+    .occupant.pulse { animation: pulse 1.1s ease-in-out infinite alternate; }
+    @keyframes pulse { to { r: 8.5; opacity: .72; } }
+    @media (prefers-reduced-motion: reduce) { .flow, .occupant.pulse { animation: none; } }
+
+    .zone-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+    .zone-card { border: 1px solid var(--line); border-top: 5px solid var(--normal); background: var(--panel-2); padding: 10px; }
+    .zone-card[data-state="WARNING"] { border-top-color: var(--warning); }
+    .zone-card[data-state="EMERGENCY"] { border-top-color: var(--emergency); }
+    .zone-card[data-state="FAULT"] { border-top-color: #a8b5ba; }
+    .zone-card h2 { display: flex; justify-content: space-between; margin-bottom: 8px; }
+    .zone-card .count { color: #fff; font-size: 23px; }
+    .sensor-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; }
+    .metric { border: 1px solid var(--line); background: var(--panel); padding: 7px; }
+    .metric-label { display: block; color: var(--muted); font-size: 11px; text-transform: uppercase; }
+    .metric-value { display: block; margin-top: 2px; font-size: 20px; }
+
+    aside { display: flex; flex-direction: column; gap: 8px; }
+    .state-card { border: 1px solid var(--normal); padding: 12px; background: #123d2a; }
+    .state-card[data-state="WARNING"] { border-color: var(--warning); background: #593e10; }
+    .state-card[data-state="EMERGENCY"] { border-color: var(--emergency); background: #6e211d; }
+    .state-card[data-state="FAULT"] { border-color: #a8b5ba; background: #3a464b; }
+    .state-name { display: block; font: 700 34px "Barlow Condensed", sans-serif; }
+    .sequence { display: grid; grid-template-columns: repeat(4, 1fr); margin-top: 10px; }
+    .sequence span { border: 1px solid var(--line); padding: 6px 2px; text-align: center; color: var(--muted); font-size: 11px; }
+    .sequence span.active { background: #eef3f4; color: #10171b; }
+    .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 10px; }
+    .actions button { padding: 8px 5px; }
+    .actions .danger { background: #6e211d; border-color: var(--emergency); }
+    .info-row { display: flex; justify-content: space-between; gap: 8px; border-top: 1px solid var(--line); padding: 7px 0; }
+    .info-row strong { text-align: right; }
+    .rssibadge { display: inline-block; border: 1px solid var(--line); padding: 3px 6px; color: #fff; }
+    #logs { display: none; margin-top: 8px; max-height: 210px; overflow: auto; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { border-bottom: 1px solid var(--line); padding: 7px; text-align: left; }
+    th { color: var(--muted); text-transform: uppercase; font-size: 11px; }
+    pre { white-space: pre-wrap; word-break: break-all; max-height: 130px; overflow: auto; color: var(--muted); }
+    [hidden] { display: none !important; }
+
+    @media (max-width: 980px) {
+      main { grid-template-columns: 1fr; }
+      aside { grid-row: 1; }
+      .topbar { grid-template-columns: 1fr; }
+      .status-strip { justify-content: flex-start; }
+    }
+    @media (max-width: 620px) {
+      .shell { padding: 6px; }
+      .title-block { display: block; }
+      .banner { align-items: flex-start; flex-direction: column; min-height: 72px; }
+      .zone-grid { grid-template-columns: 1fr; }
+      .sensor-grid { grid-template-columns: repeat(2, 1fr); }
+      .toolbar { align-items: flex-start; flex-direction: column; }
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <div class="title-block">
+        <h1>Evacuation Monitoring</h1>
+        <span id="clock" class="status-tag"></span>
+      </div>
+      <div class="status-strip">
+        <span id="linkTag" class="status-tag">Polling</span>
+        <span id="serialTag" class="status-tag">USB disconnected</span>
+        <span id="staleTag" class="status-tag" hidden>Stale data</span>
+      </div>
+    </header>
+
+    <div id="banner" class="banner" role="alert" data-state="NORMAL">
+      <span id="bannerText">SYSTEM NORMAL</span>
+      <span id="overrideTag" class="override">HARD SAFETY OVERRIDE ACTIVE</span>
+    </div>
+
+    <main>
+      <section class="panel">
+        <div class="toolbar">
+          <h2>Floor 1 / Two-zone plan</h2>
+          <div class="toolbar-actions">
+            <button id="connect">Connect USB</button>
+            <button id="mute">Silence</button>
+          </div>
+        </div>
+
+        <div class="floor-plan">
+          <svg viewBox="0 0 600 370" role="img" aria-label="Floor plan for Zone A and Zone B with evacuation exits">
+            <rect id="roomA" class="room normal" x="60" y="20" width="220" height="180"/>
+            <rect id="roomB" class="room normal" x="320" y="20" width="220" height="180"/>
+            <rect class="room" x="60" y="200" width="480" height="80"/>
+            <rect class="room" x="220" y="280" width="160" height="70"/>
+
+            <rect x="5" y="210" width="55" height="60" fill="#168254"/>
+            <rect x="540" y="210" width="55" height="60" fill="#168254"/>
+            <text x="12" y="232" class="exit-label">EXIT</text><text x="19" y="253" class="exit-label">1</text>
+            <text x="547" y="232" class="exit-label">EXIT</text><text x="554" y="253" class="exit-label">2</text>
+
+            <text x="75" y="43" class="plan-label">ZONE A</text>
+            <text x="75" y="61" class="plan-small">LOCAL STM32 / WIRED / EXIT 1</text>
+            <text x="335" y="43" class="plan-label">ZONE B</text>
+            <text x="335" y="61" class="plan-small">REMOTE ESP32 / WIRELESS</text>
+            <text id="rssiPlan" x="335" y="78" class="plan-small">Wi-Fi RSSI: -- dBm</text>
+            <text id="updatedB" x="335" y="95" class="plan-small">Last updated: --</text>
+
+            <text x="260" y="227" class="plan-small" text-anchor="middle">CORRIDOR</text>
+            <text x="300" y="330" class="plan-small" text-anchor="middle">UTILITY</text>
+
+            <path id="routeA" class="flow" d="M170 250H30"/>
+            <path id="routeB" class="flow" d="M430 250H570"/>
+            <g id="dotsA"></g>
+            <g id="dotsB"></g>
+          </svg>
+        </div>
+
+        <div class="zone-grid">
+          <article id="cardA" class="zone-card" data-state="NORMAL">
+            <h2>Zone A <span id="countA" class="count">0</span></h2>
+            <div class="sensor-grid">
+              <div class="metric"><span class="metric-label">Smoke</span><span id="smokeA" class="metric-value">--</span></div>
+              <div class="metric"><span class="metric-label">Temp</span><span id="tempA" class="metric-value">--</span></div>
+              <div class="metric"><span class="metric-label">Flame</span><span id="flameA" class="metric-value">CLEAR</span></div>
+              <div class="metric"><span class="metric-label">Vibration</span><span id="vibA" class="metric-value">NORMAL</span></div>
+              <div class="metric"><span class="metric-label">Call point</span><span id="mcpA" class="metric-value">IDLE</span></div>
+              <div class="metric"><span class="metric-label">Distance</span><span id="distA" class="metric-value">-- cm</span></div>
+            </div>
+          </article>
+          <article id="cardB" class="zone-card" data-state="NORMAL">
+            <h2>Zone B <span id="countB" class="count">0</span></h2>
+            <div class="sensor-grid">
+              <div class="metric"><span class="metric-label">Smoke</span><span id="smokeB" class="metric-value">--</span></div>
+              <div class="metric"><span class="metric-label">Temp</span><span id="tempB" class="metric-value">--</span></div>
+              <div class="metric"><span class="metric-label">Flame</span><span id="flameB" class="metric-value">CLEAR</span></div>
+              <div class="metric"><span class="metric-label">Vibration</span><span id="vibB" class="metric-value">NORMAL</span></div>
+              <div class="metric"><span class="metric-label">Call point</span><span id="mcpB" class="metric-value">IDLE</span></div>
+              <div class="metric"><span class="metric-label">Distance</span><span id="distB" class="metric-value">-- cm</span></div>
+            </div>
+          </article>
+        </div>
+
+        <div id="logs">
+          <h2>Event log</h2>
+          <table><thead><tr><th>Time</th><th>Zone</th><th>State</th><th>Exit</th></tr></thead><tbody id="logRows"></tbody></table>
+        </div>
+        <pre id="raw" hidden></pre>
+      </section>
+
+      <aside>
+        <section id="stateCard" class="state-card" data-state="NORMAL">
+          <h2>System state</h2>
+          <span id="stateName" class="state-name">NORMAL</span>
+          <div class="sequence" aria-label="State sequence">
+            <span data-step="NORMAL" class="active">NORMAL</span>
+            <span data-step="WARNING">WARNING</span>
+            <span data-step="EMERGENCY">EMERGENCY</span>
+            <span data-step="FAULT">FAULT</span>
+          </div>
+          <div class="actions">
+            <button id="reset" class="danger">Reset / Emergency</button>
+            <button id="ack">Silence</button>
+          </div>
+        </section>
+
+        <section class="panel">
+          <h2>Node telemetry</h2>
+          <div class="info-row"><span>Link mode</span><strong id="linkMode">Local polling</strong></div>
+          <div class="info-row"><span>Zone B RSSI</span><strong id="rssiValue" class="rssibadge">-- dBm</strong></div>
+          <div class="info-row"><span>Zone B update</span><strong id="updatedValue">--</strong></div>
+          <div class="info-row"><span>Active exit</span><strong id="activeExit">None</strong></div>
+          <div class="info-row"><span>Relay</span><strong id="relayValue">OFF</strong></div>
+          <div class="info-row"><span>Fault</span><strong id="faultValue">NONE</strong></div>
+        </section>
+
+        <section class="panel">
+          <h2>Evacuation action</h2>
+          <div id="actionText">No action required.</div>
+        </section>
+      </aside>
+    </main>
+  </div>
+
+  <script>
+    const $ = id => document.getElementById(id);
+    const RANK = { NORMAL: 0, WARNING: 1, EMERGENCY: 2, FAULT: 3 };
+    const cleanZone = (zone, id) => ({
+      zone: id,
+      smoke: 0,
+      temp: 0,
+      flame: 0,
+      vib: 0,
+      mcp: 0,
+      state: "NORMAL",
+      exit: "",
+      relay: 0,
+      fault: 0,
+      count: 0,
+      dist: 0,
+      rssi: null,
+      updated: zone && zone.updated ? zone.updated : null
+    });
+
+    let zones = { A: cleanZone(null, "A"), B: cleanZone(null, "B") };
+    let port = null;
+    let writer = null;
+    let readLoop = null;
+    let muted = false;
+    let acked = false;
+    let audio = null;
+    let badLines = 0;
+    let mode = "poll";
+    let lastUpdate = Date.now();
+    let events = [];
+
+    try { events = JSON.parse(localStorage.getItem("evac-events") || "[]"); } catch (_) {}
+
+    function saveEvents() {
+      try { localStorage.setItem("evac-events", JSON.stringify(events.slice(0, 200))); } catch (_) {}
+    }
+
+    function beep() {
+      if (muted || acked) return;
+      try {
+        audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+        const oscillator = audio.createOscillator();
+        oscillator.frequency.value = 880;
+        oscillator.connect(audio.destination);
+        oscillator.start();
+        oscillator.stop(audio.currentTime + 0.35);
+      } catch (_) {}
+    }
+
+    function overrideActive() {
+      return ["A", "B"].some(id => zones[id].updated && (
+        zones[id].flame >= 1 || zones[id].mcp >= 1 ||
+        zones[id].smoke <= 0 || zones[id].smoke >= 4095 ||
+        zones[id].temp < -5 || zones[id].temp > 100
+      ));
+    }
+
+    function systemState() {
+      const states = ["A", "B"].map(id => zones[id].fault || zones[id].state === "FAULT" ? "FAULT" : zones[id].state);
+      if (states.includes("EMERGENCY")) return "EMERGENCY";
+      if (states.includes("FAULT")) return "FAULT";
+      if (states.includes("WARNING")) return "WARNING";
+      return "NORMAL";
+    }
+
+    function activeExit() {
+      const emergencyA = zones.A.state === "EMERGENCY";
+      const emergencyB = zones.B.state === "EMERGENCY";
+      if (emergencyA && emergencyB) return "FALLBACK";
+      if (emergencyA) return "EXIT2";
+      if (emergencyB) return "EXIT1";
+      return zones.A.exit || zones.B.exit || "";
+    }
+
+    function renderDots(id) {
+      const zone = zones[id];
+      const count = Math.max(0, Math.min(12, Number(zone.count) || 0));
+      const distance = Math.max(0, Math.min(500, Number(zone.dist) || 0));
+      const progress = distance / 500;
+      const exitX = id === "A" ? 60 : 540;
+      const baseX = id === "A" ? 170 : 430;
+      const x = id === "A" ? baseX - progress * 110 : baseX + progress * 110;
+      const dots = [];
+      for (let i = 0; i < count; i++) {
+        const row = i % 3;
+        const col = Math.floor(i / 3);
+        dots.push(`<circle class="occupant ${count ? "pulse" : ""}" cx="${x + (id === "A" ? col * 18 : -col * 18)}" cy="${145 + row * 20}" r="7"></circle>`);
+      }
+      $("dots" + id).innerHTML = dots.join("");
+    }
+
+    function render() {
+      const state = systemState();
+      const stale = Date.now() - lastUpdate > 5000;
+      const emergency = state === "EMERGENCY";
+      const override = overrideActive();
+      const exit = activeExit();
+
+      $("banner").dataset.state = state;
+      $("bannerText").textContent =
+        state === "EMERGENCY" ? (override ? "EMERGENCY — HARD OVERRIDE ACTIVE" : "EMERGENCY") :
+        state === "FAULT" ? "SYSTEM FAULT" :
+        state === "WARNING" ? "WARNING" : "SYSTEM NORMAL";
+      $("overrideTag").classList.toggle("active", override);
+
+      $("stateCard").dataset.state = state;
+      $("stateName").textContent = state;
+      document.querySelectorAll(".sequence span").forEach(span => {
+        span.classList.toggle("active", span.dataset.step === state);
+      });
+
+      ["A", "B"].forEach(id => {
+        const zone = zones[id];
+        const zoneState = zone.fault || zone.state === "FAULT" ? "FAULT" : zone.state;
+        $("card" + id).dataset.state = zoneState;
+        $("room" + id).className.baseVal = "room " + zoneState.toLowerCase();
+        $("count" + id).textContent = String(zone.count || 0);
+        $("smoke" + id).textContent = zone.state === "FAULT" ? "FAULT" : String(zone.smoke);
+        $("temp" + id).textContent = zone.state === "FAULT" ? "FAULT" : zone.temp.toFixed(1) + " C";
+        $("flame" + id).textContent = zone.flame ? "DETECTED" : "CLEAR";
+        $("vib" + id).textContent = zone.vib ? "SHOCK" : "NORMAL";
+        $("mcp" + id).textContent = zone.mcp ? "PRESSED" : "IDLE";
+        $("dist" + id).textContent = (zone.dist || 0) + " cm";
+        renderDots(id);
+      });
+
+      $("rssiValue").textContent = zones.B.rssi == null ? "-- dBm" : zones.B.rssi + " dBm";
+      $("rssiPlan").textContent = zones.B.rssi == null ? "Wi-Fi RSSI: -- dBm" : "Wi-Fi RSSI: " + zones.B.rssi + " dBm";
+      const updated = zones.B.updated ? new Date(zones.B.updated).toLocaleTimeString() : "--";
+      $("updatedValue").textContent = updated;
+      $("updatedB").textContent = "Last updated: " + updated;
+      $("activeExit").textContent = exit || "None";
+      $("relayValue").textContent = zones.A.relay || zones.B.relay ? "ON" : "OFF";
+      $("faultValue").textContent = zones.A.fault || zones.B.fault ? "ZONE " + (zones.A.fault ? "A " : "") + (zones.B.fault ? "B" : "") : "NONE";
+      $("staleTag").hidden = !stale;
+      $("linkTag").textContent = stale ? "Disconnected / last known" : "Live";
+      $("linkTag").className = "status-tag " + (stale ? "fault" : "normal");
+
+      const routeA = $("routeA");
+      const routeB = $("routeB");
+      routeA.classList.toggle("emergency", zones.A.state === "EMERGENCY");
+      routeB.classList.toggle("emergency", zones.B.state === "EMERGENCY");
+      const emergencyA = zones.A.state === "EMERGENCY";
+      const emergencyB = zones.B.state === "EMERGENCY";
+      routeA.style.display = emergencyA ? "block" : "none";
+      routeB.style.display = emergencyB ? "block" : "none";
+      if (emergencyA && emergencyB) {
+        routeA.setAttribute("d", "M170 250H30");
+        routeB.setAttribute("d", "M430 250H570");
+      } else if (emergencyA) {
+        routeA.setAttribute("d", "M170 250H570");
+      } else if (emergencyB) {
+        routeB.setAttribute("d", "M430 250H30");
+      }
+
+      if (state === "EMERGENCY") {
+        $("actionText").textContent = exit === "FALLBACK"
+          ? "Both zones affected. Evacuate by the marked fallback route."
+          : "Leave now and use " + (exit || "the nearest safe exit") + ".";
+      } else if (state === "FAULT") {
+        $("actionText").textContent = "Check affected sensor wiring. Treat the zone as unmonitored.";
+      } else if (state === "WARNING") {
+        $("actionText").textContent = "Investigate the warning zone and keep evacuation routes clear.";
+      } else {
+        $("actionText").textContent = "No action required.";
+      }
+
+      if (emergency) beep();
+    }
+
+    function logEvent(id, zone) {
+      const last = events[0];
+      if (last && last[1] === id && last[2] === zone.state) return;
+      events.unshift([new Date().toISOString(), id, zone.state, activeExit() || "None"]);
+      saveEvents();
+      $("logRows").innerHTML = events.map(row =>
+        `<tr><td>${new Date(row[0]).toLocaleTimeString()}</td><td>${row[1]}</td><td>${row[2]}</td><td>${row[3]}</td></tr>`
+      ).join("");
+    }
+
+    function applyZone(payload) {
+      const id = String(payload.zone || payload.ZONE || "A").toUpperCase();
+      if (!["A", "B"].includes(id)) return false;
+      const oldState = zones[id].state;
+      const zone = cleanZone(zones[id], id);
+      zone.smoke = Number(payload.smoke ?? payload.SMOKE ?? 0);
+      zone.temp = Number(payload.temp ?? payload.TEMP ?? 0);
+      zone.flame = Number(payload.flame ?? payload.FLAME ?? 0);
+      zone.vib = Number(payload.vib ?? payload.VIB ?? 0);
+      zone.mcp = Number(payload.mcp ?? payload.MCP ?? 0);
+      zone.state = String(payload.state ?? payload.STATE ?? "NORMAL").toUpperCase();
+      zone.exit = String(payload.exit ?? payload.EXIT ?? "");
+      zone.relay = Number(payload.relay ?? payload.RELAY ?? 0);
+      zone.fault = Number(payload.fault ?? payload.FAULT ?? 0);
+      zone.count = Number(payload.count ?? payload.COUNT ?? 0);
+      zone.dist = Number(payload.dist_cm ?? payload.DIST_CM ?? payload.dist ?? 0);
+      zone.rssi = payload.rssi == null ? payload.RSSI == null ? null : Number(payload.RSSI) : Number(payload.rssi);
+      zone.updated = Date.now();
+      zones[id] = zone;
+      lastUpdate = Date.now();
+      if (oldState !== zone.state) logEvent(id, zone);
+      return true;
+    }
+
+    function parseSerialLine(line) {
+      const fields = line.trim().split(",").map(value => value.trim());
+      // 10 fields remain compatible; COUNT and DIST_CM are optional, with RSSI as field 13.
+      if (![10, 11, 12, 13].includes(fields.length)) return false;
+      const [zone, smoke, temp, flame, vib, mcp, state, exit, relay, fault, count, dist, rssi] = fields;
+      if (!["A", "B"].includes(zone.toUpperCase())) return false;
+      if (![flame, vib, mcp, relay, fault].every(value => value === "0" || value === "1")) return false;
+      if (!["NORMAL", "WARNING", "EMERGENCY", "FAULT"].includes(state.toUpperCase())) return false;
+      return applyZone({
+        zone,
+        smoke,
+        temp,
+        flame,
+        vib,
+        mcp,
+        state,
+        exit,
+        relay,
+        fault,
+        count: count || 0,
+        dist_cm: dist || 0,
+        rssi: rssi || null
+      });
+    }
+
+    async function poll() {
+      try {
+        const response = await fetch("http://127.0.0.1:8765/data", { cache: "no-store" });
+        if (!response.ok) throw new Error("HTTP " + response.status);
+        const payload = await response.json();
+        if (Array.isArray(payload)) payload.forEach(applyZone);
+        else applyZone(payload);
+        $("linkTag").textContent = "Live";
+        render();
+      } catch (_) {
+        render();
       }
     }
-  }catch(e){say('USB disconnected. Reconnect the board, then press Connect USB.')}
-  last=1; writer=null;
-  try{reader.releaseLock();await port.close()}catch(e){}
-  render();
-}
-async function send(c){
-  if(mode=='sim') return say(c+' is not sent in simulation.');
-  if(!writer) return say('Not connected. '+c+' was not sent.');
-  try{await writer.write(new TextEncoder().encode(c+'\n'));say(c+' sent. Waiting for the controller to report.')}catch(e){say(c+' failed to send.')}
-}
-$('reset').onclick=()=>{
-  if(!confirm('Reset the latched emergency? Confirm the area has been checked and you are authorized.')) return;
-  if(mode!='sim') return send('RESET');
-  if(hazard.A||hazard.B) return say('Reset refused: hazard still present. Press Normal first.');
-  ['A','B'].forEach(k=>update(k,{...base(),hist:zones[k].hist})); relay=0; render(); say('Emergency reset.');
-};
-$('ack').onclick=()=>{acked=true; if(mode!='sim') send('ACK'); else say('Browser chime silenced. Visual alerts stay on.')};
-$('mute').onclick=e=>{muted=!muted;e.target.textContent=muted?'Sound off':'Sound on';beep()};
-$('connect').onclick=()=>{if(!writer) connect()};
-$('clear').onclick=()=>{if(confirm('Delete the saved event log?')){events=[];save();log()}};
-$('csv').onclick=()=>{
-  const q=r=>r.map(c=>`"${c}"`).join(',');
-  const csv=['EVENTS','timestamp,zone,state,reason,exit',...events.map(q),'','SENSOR HISTORY (this session)','timestamp,source,zone,smoke,temp,flame,vib,mcp,state,fault',...samples.map(q)].join('\n');
-  const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'})); a.download='evacuation_log.csv'; a.click();
-};
-all('[data-s]').forEach(b=>b.onclick=()=>simulate(b.dataset.s));
-all('[data-cmd]').forEach(b=>b.onclick=()=>send(b.dataset.cmd));
-all('[data-v]').forEach(b=>b.onclick=()=>['map','logs','diag'].forEach(v=>$(v).hidden=v!=b.dataset.v));
-setInterval(()=>{
-  $('clock').textContent=new Date().toLocaleTimeString();
-  if(mode=='sim') ['A','B'].forEach(k=>update(k,{})); else render();
-  if(system()=='EMERGENCY') beep();
-},1000);
-log(); render();
-</script></body></html>
+
+    async function connectSerial() {
+      if (!navigator.serial) {
+        $("raw").hidden = false;
+        $("raw").textContent = "Web Serial is unavailable. Open this page in desktop Chrome or Edge.";
+        return;
+      }
+      try {
+        port = await navigator.serial.requestPort();
+        await port.open({ baudRate: 115200 });
+      } catch (error) {
+        $("raw").hidden = false;
+        $("raw").textContent = "Could not open USB: " + error.message;
+        return;
+      }
+
+      mode = "serial";
+      $("serialTag").textContent = "USB connected";
+      $("serialTag").className = "status-tag normal";
+      writer = port.writable ? port.writable.getWriter() : null;
+      const reader = port.readable.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+
+      try {
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split("\n");
+          buffer = lines.pop();
+          lines.forEach(line => {
+            if (!parseSerialLine(line)) {
+              badLines++;
+              $("raw").hidden = false;
+              $("raw").textContent = "Rejected line " + badLines + ": " + line;
+            }
+            render();
+          });
+        }
+      } catch (error) {
+        $("serialTag").textContent = "USB error";
+        $("serialTag").className = "status-tag fault";
+        $("raw").hidden = false;
+        $("raw").textContent = "Serial disconnected: " + error.message;
+      } finally {
+        try { reader.releaseLock(); } catch (_) {}
+        try { await port.close(); } catch (_) {}
+        port = null;
+        writer = null;
+        mode = "poll";
+        $("serialTag").textContent = "USB disconnected";
+        $("serialTag").className = "status-tag";
+      }
+    }
+
+    async function sendCommand(command) {
+      if (!writer) {
+        $("raw").hidden = false;
+        $("raw").textContent = "Connect USB before sending " + command + ".";
+        return;
+      }
+      try {
+        await writer.write(new TextEncoder().encode(command + "\n"));
+      } catch (error) {
+        $("raw").hidden = false;
+        $("raw").textContent = "Command failed: " + error.message;
+      }
+    }
+
+    $("connect").onclick = connectSerial;
+    $("mute").onclick = () => {
+      muted = !muted;
+      $("mute").textContent = muted ? "Sound off" : "Silence";
+    };
+    $("ack").onclick = () => {
+      acked = true;
+      sendCommand("ACK");
+    };
+    $("reset").onclick = () => {
+      if (!confirm("Reset the emergency only after the area is confirmed safe and authorized?")) return;
+      sendCommand("RESET");
+      ["A", "B"].forEach(id => {
+        zones[id] = cleanZone(zones[id], id);
+      });
+      acked = false;
+      render();
+    };
+
+    setInterval(() => {
+      $("clock").textContent = new Date().toLocaleTimeString();
+      poll();
+    }, 1000);
+
+    render();
+    poll();
+  </script>
+</body>
+</html>
